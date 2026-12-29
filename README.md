@@ -35,6 +35,8 @@ export AIRFLOW_CONN_FINERACT_DEFAULT='{"conn_type": "fineract", "host": "https:/
 
 `"verify": false` is only there because local Fineract uses a self-signed certificate. Don't use it against a real server.
 
+`mifos` is the local admin user. For anything else, use a separate user with only READ_SCHEDULER and EXECUTEJOB_SCHEDULER.
+
 ## Run the example DAG
 
 ```bash
