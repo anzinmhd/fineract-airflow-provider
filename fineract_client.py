@@ -1,32 +1,30 @@
-import requests
 import time
+from urllib.parse import urlparse
+
+import requests
 
 
 class FineractClient:
-    def __init__(self, base_url, tenant, username, password, verify=True):
+    def __init__(self, base_url, tenant, username, password, verify=True, request_timeout=30):
+        scheme = urlparse(base_url).scheme.lower()
+        if scheme != "https":
+            raise ValueError(f"FineractClient requires HTTPS URL, got {base_url}")
         self.base_url = base_url
         self.session = requests.Session()
+        self.session.trust_env = False
         self.session.verify = verify
+        self.request_timeout = request_timeout
         self.session.auth = (username, password)
         self.session.headers["Fineract-Platform-TenantId"] = tenant
 
     def get_job(self, job_id):
-        url = f"{self.base_url}/jobs/{job_id}"
-        response = self.session.get(url)
-        response.raise_for_status()
-        return response.json()
+        return self._request("GET", f"/jobs/{job_id}")
 
     def execute_job(self, job_id):
-        url = f"{self.base_url}/jobs/{job_id}"
-        response = self.session.post(url, params={"command": "executeJob"}, json={})
-        response.raise_for_status()
-        return response.json()
+        return self._request("POST", f"/jobs/{job_id}", params={"command": "executeJob"}, json={})
 
     def get_latest_run(self, job_id):
-        url = f"{self.base_url}/jobs/{job_id}/runhistory"
-        response = self.session.get(url, params={"orderBy": "id", "sortOrder": "desc", "limit": 1})
-        response.raise_for_status()
-        run_history = response.json()
+        run_history = self._request("GET", f"/jobs/{job_id}/runhistory", params={"orderBy": "id", "sortOrder": "desc", "limit": 1})
         items = run_history.get("pageItems", [])
         if items:
             return items[0]
@@ -55,3 +53,11 @@ class FineractClient:
             time.sleep(poll_interval)
             if time.monotonic() - start > timeout:
                 raise TimeoutError(f"Job {job_id} did not complete within {timeout} seconds.")
+
+    def _request(self, method, path, **kwargs):
+        url = f"{self.base_url}{path}"
+        response = self.session.request(method, url, allow_redirects=False, timeout=self.request_timeout, **kwargs)
+        if 300 <= response.status_code < 400:
+            raise RuntimeError(f"Unexpected redirect ({response.status_code}) to {response.headers.get('Location')}. Check your Fineract URL.")
+        response.raise_for_status()
+        return response.json()
