@@ -33,25 +33,27 @@ class FineractClient:
         self.session.auth = (username, password)
         self.session.headers["Fineract-Platform-TenantId"] = tenant
 
-    def get_job(self, job_id):
+    def get_job(self, job_short_name):
         """Return the details of one job."""
-        return self._request("GET", f"/jobs/{job_id}")
+        return self._request("GET", f"/jobs/short-name/{job_short_name}")
 
-    def execute_job(self, job_id):
+    def execute_job(self, job_short_name):
         """Start a job. Fineract only answers that it accepted the request."""
-        return self._request("POST", f"/jobs/{job_id}", params={"command": "executeJob"}, json={})
+        return self._request("POST", f"/jobs/short-name/{job_short_name}", params={"command": "executeJob"}, json={})
 
-    def get_latest_run(self, job_id):
+    def get_latest_run(self, job_short_name):
         """Return the newest run of a job, or None if it never ran."""
         run_history = self._request(
-            "GET", f"/jobs/{job_id}/runhistory", params={"orderBy": "id", "sortOrder": "desc", "limit": 1}
+            "GET",
+            f"/jobs/short-name/{job_short_name}/runhistory",
+            params={"orderBy": "id", "sortOrder": "desc", "limit": 1},
         )
         items = run_history.get("pageItems", [])
         if items:
             return items[0]
         return None
 
-    def run_job_and_wait(self, job_id, poll_interval=5, timeout=3600):
+    def run_job_and_wait(self, job_short_name, poll_interval=5, timeout=3600):
         """
         Start a job and wait for its new run.
 
@@ -60,30 +62,30 @@ class FineractClient:
         seconds.
         """
         # retrieve latest run before executing the job
-        latest_run = self.get_latest_run(job_id)
+        latest_run = self.get_latest_run(job_short_name)
         if latest_run:
             latest_run_id = latest_run["id"]
         else:
             latest_run_id = None
 
         # execute the job
-        self.execute_job(job_id)
+        self.execute_job(job_short_name)
 
         # wait for the job to complete and return the latest run
         start = time.monotonic()
         while True:
-            latest_run = self.get_latest_run(job_id)
+            latest_run = self.get_latest_run(job_short_name)
             if latest_run and latest_run["id"] != latest_run_id:
                 status = latest_run["status"]
                 if status == "success":
                     return latest_run
                 raise RuntimeError(
-                    f"Job {job_id} run {latest_run['id']} ended with status {status}: "
+                    f"Job {job_short_name} run {latest_run['id']} ended with status {status}: "
                     f"{latest_run.get('jobRunErrorMessage')}"
                 )
             time.sleep(poll_interval)
             if time.monotonic() - start > timeout:
-                raise TimeoutError(f"Job {job_id} did not complete within {timeout} seconds.")
+                raise TimeoutError(f"Job {job_short_name} did not complete within {timeout} seconds.")
 
     def _request(self, method, path, **kwargs):
         """Check the network, send one request and return the JSON answer."""

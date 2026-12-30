@@ -10,7 +10,7 @@ It is meant for a closed network: it refuses to send anything to Fineract unless
 
 ## What is inside
 
-- `fineract_client.py`: a plain Python client (requests). `run_job_and_wait(job_id)` starts a job and waits for the new run. All the security checks live here.
+- `fineract_client.py`: a plain Python client (requests). `run_job_and_wait(job_short_name)` starts a job and waits for the new run. All the security checks live here.
 - `fineract_hook.py`: `FineractHook`, which builds the client from an Airflow connection.
 - `fineract_operator.py`: `FineractJobOperator`, which runs a job, waits, and returns the run (so the next task gets it through XCom).
 - `dags/fineract_cob.py`: an example DAG that runs Loan COB and then a task that reads the result.
@@ -77,7 +77,7 @@ export NO_PROXY="*"
 
 To see it in the UI, run `airflow standalone` and open http://localhost:8080. The user is `admin`, and the password is in `.airflow/simple_auth_manager_passwords.json.generated`. Unpause `fineract_cob` before you trigger it.
 
-Job id 34 is Loan COB (`LA_ECOB`) on my local Fineract. Check yours with `GET /jobs` and change `LOAN_COB_JOB_ID` in the DAG if it is different.
+The DAG finds Loan COB by its short name, `LA_ECOB`, not by its id, because job ids can differ between Fineract servers. The client uses the `/jobs/short-name/<shortName>` endpoints, which need the same permissions as the id ones.
 
 ## How I tested it
 
