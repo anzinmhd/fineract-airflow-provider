@@ -7,6 +7,14 @@ import requests
 
 
 class FineractClient:
+    """
+    A small client for Fineract's jobs API.
+
+    It only talks to Fineract over HTTPS, ignores proxy settings from the
+    environment, refuses redirects, and checks before every call that
+    Fineract and this machine are inside allowed_networks.
+    """
+
     def __init__(self, base_url, tenant, username, password, verify=True, request_timeout=30, allowed_networks=None):
         scheme = urlparse(base_url).scheme.lower()
         if scheme != "https":
@@ -26,12 +34,15 @@ class FineractClient:
         self.session.headers["Fineract-Platform-TenantId"] = tenant
 
     def get_job(self, job_id):
+        """Return the details of one job."""
         return self._request("GET", f"/jobs/{job_id}")
 
     def execute_job(self, job_id):
+        """Start a job. Fineract only answers that it accepted the request."""
         return self._request("POST", f"/jobs/{job_id}", params={"command": "executeJob"}, json={})
 
     def get_latest_run(self, job_id):
+        """Return the newest run of a job, or None if it never ran."""
         run_history = self._request(
             "GET", f"/jobs/{job_id}/runhistory", params={"orderBy": "id", "sortOrder": "desc", "limit": 1}
         )
@@ -41,6 +52,13 @@ class FineractClient:
         return None
 
     def run_job_and_wait(self, job_id, poll_interval=5, timeout=3600):
+        """
+        Start a job and wait for its new run.
+
+        Returns the run if it succeeded. Raises RuntimeError if the run did
+        not succeed, and TimeoutError if no new run finished within timeout
+        seconds.
+        """
         # retrieve latest run before executing the job
         latest_run = self.get_latest_run(job_id)
         if latest_run:
@@ -68,6 +86,7 @@ class FineractClient:
                 raise TimeoutError(f"Job {job_id} did not complete within {timeout} seconds.")
 
     def _request(self, method, path, **kwargs):
+        """Check the network, send one request and return the JSON answer."""
         self._check_network()
         url = f"{self.base_url}{path}"
         response = self.session.request(method, url, allow_redirects=False, timeout=self.request_timeout, **kwargs)
@@ -80,6 +99,7 @@ class FineractClient:
         return response.json()
 
     def _check_ipaddress(self, address, label):
+        """Raise if the address is public or not inside allowed_networks."""
         ip = ipaddress.ip_address(address)
         if not ip.is_private:
             raise RuntimeError(f"{label} address {ip} is public. Only private networks are allowed.")
@@ -87,6 +107,13 @@ class FineractClient:
             raise RuntimeError(f"{label} address {ip} is not in allowed_networks.")
 
     def _check_network(self):
+        """
+        Check Fineract's addresses and the address this machine uses to reach them.
+
+        Nothing is sent to Fineract here. The name lookup asks the DNS server,
+        and the UDP connect only asks the operating system which local
+        address it would use.
+        """
         parsed = urlparse(self.base_url)
         port = parsed.port or 443
         for info in socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM):

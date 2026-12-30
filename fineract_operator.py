@@ -5,8 +5,9 @@ from fineract_hook import FineractHook
 
 class FineractJobOperator(BaseOperator):
     """
-    Run a Fineract job, wait for it to finish,
-    and return the run. Fails if the run fails or times out.
+    Run a Fineract job, wait for it to finish, and return the run.
+
+    The task fails if the run fails, times out, or a security check refuses the call.
     """
 
     def __init__(self, *, job_id, fineract_conn_id="fineract_default", poll_interval=5, timeout=3600, **kwargs):
