@@ -21,4 +21,5 @@ class FineractHook(BaseHook):
             username=conn.login,
             password=conn.password,
             verify=conn.extra_dejson.get("verify", True),
+            allowed_networks=conn.extra_dejson.get("allowed_networks", []),
         )

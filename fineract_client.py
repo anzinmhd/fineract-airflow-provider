@@ -1,3 +1,5 @@
+import ipaddress
+import socket
 import time
 from urllib.parse import urlparse
 
@@ -5,10 +7,16 @@ import requests
 
 
 class FineractClient:
-    def __init__(self, base_url, tenant, username, password, verify=True, request_timeout=30):
+    def __init__(self, base_url, tenant, username, password, verify=True, request_timeout=30, allowed_networks=None):
         scheme = urlparse(base_url).scheme.lower()
         if scheme != "https":
             raise ValueError(f"FineractClient requires HTTPS URL, got {base_url}")
+        if not allowed_networks:
+            raise ValueError(
+                "allowed_networks is empty. "
+                "List the private networks of Airflow and Fineract, for example ['10.0.0.0/16']."
+            )
+        self.allowed_networks = [ipaddress.ip_network(n) for n in allowed_networks]
         self.base_url = base_url
         self.session = requests.Session()
         self.session.trust_env = False
@@ -24,7 +32,9 @@ class FineractClient:
         return self._request("POST", f"/jobs/{job_id}", params={"command": "executeJob"}, json={})
 
     def get_latest_run(self, job_id):
-        run_history = self._request("GET", f"/jobs/{job_id}/runhistory", params={"orderBy": "id", "sortOrder": "desc", "limit": 1})
+        run_history = self._request(
+            "GET", f"/jobs/{job_id}/runhistory", params={"orderBy": "id", "sortOrder": "desc", "limit": 1}
+        )
         items = run_history.get("pageItems", [])
         if items:
             return items[0]
@@ -49,15 +59,40 @@ class FineractClient:
                 status = latest_run["status"]
                 if status == "success":
                     return latest_run
-                raise RuntimeError(f"Job {job_id} run {latest_run['id']} ended with status {status}: {latest_run.get('jobRunErrorMessage')}")
+                raise RuntimeError(
+                    f"Job {job_id} run {latest_run['id']} ended with status {status}: "
+                    f"{latest_run.get('jobRunErrorMessage')}"
+                )
             time.sleep(poll_interval)
             if time.monotonic() - start > timeout:
                 raise TimeoutError(f"Job {job_id} did not complete within {timeout} seconds.")
 
     def _request(self, method, path, **kwargs):
+        self._check_network()
         url = f"{self.base_url}{path}"
         response = self.session.request(method, url, allow_redirects=False, timeout=self.request_timeout, **kwargs)
         if 300 <= response.status_code < 400:
-            raise RuntimeError(f"Unexpected redirect ({response.status_code}) to {response.headers.get('Location')}. Check your Fineract URL.")
+            raise RuntimeError(
+                f"Unexpected redirect ({response.status_code}) to {response.headers.get('Location')}. "
+                "Check your Fineract URL."
+            )
         response.raise_for_status()
         return response.json()
+
+    def _check_ipaddress(self, address, label):
+        ip = ipaddress.ip_address(address)
+        if not ip.is_private:
+            raise RuntimeError(f"{label} address {ip} is public. Only private networks are allowed.")
+        if not any(ip in network for network in self.allowed_networks):
+            raise RuntimeError(f"{label} address {ip} is not in allowed_networks.")
+
+    def _check_network(self):
+        parsed = urlparse(self.base_url)
+        port = parsed.port or 443
+        for info in socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM):
+            fineract_ip = info[4][0]
+            self._check_ipaddress(fineract_ip, "Fineract")
+            with socket.socket(info[0], socket.SOCK_DGRAM) as udp:
+                udp.connect((fineract_ip, port))
+                worker_ip = udp.getsockname()[0]
+            self._check_ipaddress(worker_ip, "Worker")
